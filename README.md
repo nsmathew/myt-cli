@@ -54,6 +54,8 @@ In TUI mode, common flags can be replaced with single-character prefixes for fas
 | `&"text"` | `-no` | Notes |
 | `"text"` | `-de` | Description |
 
+When adding or modifying a task, group and tag completion also suggests close spellings if there are no prefix matches. For example, typing `+Wrok` can suggest `+Work`. With a comma-separated tag list, only the last tag is completed. You can ignore suggestions and keep your input.
+
 **Keyboard shortcuts**
 
 | Key | Action |

@@ -1,10 +1,11 @@
 """Custom prompt_toolkit Completer for the myt TUI."""
 
 import shlex
+from difflib import get_close_matches
 
 from prompt_toolkit.completion import Completer, Completion
 
-from src.mytcli.constants import LOGGER
+from src.mytcli.constants import CLR_STR, LOGGER
 
 # Commands that accept shorthand setters (+group, @context, #tag, etc.)
 SHORTHAND_COMMANDS = {"add", "modify"}
@@ -53,6 +54,46 @@ HIGH_LEVEL_FILTERS = [
 # Commands that accept filter arguments (positional)
 FILTER_COMMANDS = {"view", "modify", "done", "start", "stop", "revert",
                    "reset", "now", "delete", "urlopen"}
+
+
+def _split_input(text):
+    """Split like shlex.split, keeping the last token's length including quotes."""
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    parts = []
+    start = end = 0
+    try:
+        for token in lexer:
+            parts.append(token)
+            start, end = end, lexer.instream.tell()
+    except ValueError:
+        # Incomplete quoted input.
+        parts = text.split()
+        return parts, len(parts[-1]) if parts else 0
+    return parts, len(text[start:].lstrip())
+
+
+def _name_completions(current, length, names, marker="", tags=False):
+    """Prefer prefix matches, then suggest close spellings of existing names."""
+    value = current[len(marker):]
+    prefix = ""
+    if tags:
+        previous, separator, value = value.rpartition(",")
+        prefix += previous + separator
+        if value.startswith("-"):
+            prefix += "-"
+            value = value[1:]
+
+    key = value.casefold()
+    matches = [name for name in names if name.casefold().startswith(key)]
+    if not matches and len(key) >= 3 and key != CLR_STR:
+        originals = {name.casefold(): name for name in names}
+        close = get_close_matches(key, originals, n=3, cutoff=0.75)
+        matches = [originals[name] for name in close]
+
+    for name in matches:
+        yield Completion(marker + shlex.quote(prefix + name), start_position=-length)
 
 
 class MytCompleter(Completer):
@@ -123,16 +164,12 @@ class MytCompleter(Completer):
 
     def get_completions(self, document, complete_event):
         text = document.text_before_cursor
-        word = document.get_word_before_cursor(WORD=True)
-
-        try:
-            parts = shlex.split(text)
-        except ValueError:
-            parts = text.split()
+        parts, length = _split_input(text)
 
         # If cursor is right after a space, we're starting a new token
         if text and text[-1] == " ":
             parts.append("")
+            length = 0
 
         if not parts or (len(parts) == 1 and not text.endswith(" ")):
             # Level 1: command name completion
@@ -175,15 +212,11 @@ class MytCompleter(Completer):
             return
 
         if prev in {"-gr", "--group"}:
-            for g in self._get_groups():
-                if g.lower().startswith(current.lower()):
-                    yield Completion(g, start_position=-len(current))
+            yield from _name_completions(current, length, self._get_groups())
             return
 
         if prev in {"-tg", "--tag"}:
-            for t in self._get_tags():
-                if t.lower().startswith(current.lower()):
-                    yield Completion(t, start_position=-len(current))
+            yield from _name_completions(current, length, self._get_tags(), tags=True)
             return
 
         if prev in {"-cx", "--context"}:
@@ -198,10 +231,7 @@ class MytCompleter(Completer):
             val_part = current[1:]
             if prefix_char == "+" and len(current) > 0:
                 # +group completion
-                for g in self._get_groups():
-                    if not val_part or g.lower().startswith(val_part.lower()):
-                        yield Completion("+" + g,
-                                         start_position=-len(current))
+                yield from _name_completions(current, length, self._get_groups(), "+")
                 return
             elif prefix_char == "@" and len(current) > 0:
                 # @context completion
@@ -212,10 +242,7 @@ class MytCompleter(Completer):
                 return
             elif prefix_char == "#" and len(current) > 0:
                 # #tag completion
-                for t in self._get_tags():
-                    if not val_part or t.lower().startswith(val_part.lower()):
-                        yield Completion("#" + t,
-                                         start_position=-len(current))
+                yield from _name_completions(current, length, self._get_tags(), "#", tags=True)
                 return
             elif prefix_char == "^":
                 # ^due date hints
